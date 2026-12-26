@@ -100,6 +100,7 @@ function wire(c, isHost) {
     if (c !== conn) return;
     status('Connected ✅');
     $('send').disabled = false;
+    sendQueued();
   });
   c.on('data', m => {
     if (c !== conn || !m) return;
@@ -252,22 +253,31 @@ function showVideo(who, blob, isMine) {
   $('log').scrollTop = $('log').scrollHeight;
 }
 
-$('vbtn').onclick = () => {
-  if (!conn || !conn.open) { status('Wait for your friend to connect'); return; }
-  $('video').click();
-};
-$('video').onchange = async () => {
+// Phones may disconnect while the gallery is open, so the video waits for the connection
+let queued = null;
+
+async function sendQueued() {
+  if (!queued || !conn || !conn.open) return;
+  const f = queued;
+  queued = null;
+  try {
+    const type = f.type || 'video/mp4';
+    conn.send({ name, video: await f.arrayBuffer(), type });
+    showVideo(name, f, true);
+    status('Video is sending. Keep both pages open.');
+  } catch (e) {
+    alert('Video could not be sent: ' + e.message);
+  }
+}
+
+$('vbtn').onclick = () => $('video').click();
+$('video').onchange = () => {
   const f = $('video').files[0];
   $('video').value = '';
   if (!f) return;
-  if (!f.type.startsWith('video/')) { status('Choose a video file'); return; }
-  let data;
-  try { data = await f.arrayBuffer(); }
-  catch (e) { status('Phone could not load this video (too big)'); return; }
-  if (!conn || !conn.open) { status('Friend disconnected, video not sent'); return; }
-  conn.send({ name, video: data, type: f.type });
-  showVideo(name, f, true);
-  status('Video is sending. Keep both pages open.');
+  queued = f;
+  if (conn && conn.open) sendQueued();
+  else alert('Friend is not connected yet. The video will send when connected.');
 };
 
 window.addEventListener('hashchange', () => location.reload());
