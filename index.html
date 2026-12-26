@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Our Chat</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, sans-serif; background:#111827; color:#f9fafb; height:100dvh; display:flex; flex-direction:column; }
+  header { padding:10px 12px; background:#1f2937; display:flex; gap:8px; justify-content:space-between; align-items:center; }
+  #status { font-size:13px; color:#9ca3af; }
+  #log { flex:1; overflow-y:auto; padding:12px; display:flex; flex-direction:column; gap:8px; }
+  .msg { max-width:80%; padding:8px 12px; border-radius:14px; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .me { align-self:flex-end; background:#2563eb; }
+  .them { align-self:flex-start; background:#374151; }
+  .msg small { display:block; font-size:11px; opacity:.7; }
+  form { display:flex; gap:8px; padding:10px; background:#1f2937; }
+  input { flex:1; min-width:0; padding:12px; border-radius:10px; border:0; font-size:16px; }
+  button { padding:10px 14px; border:0; border-radius:10px; background:#2563eb; color:#fff; font-size:14px; }
+  button:disabled { opacity:.4; }
+</style>
+</head>
+<body>
+<header>
+  <div><strong>Our Chat</strong><div id="status">Starting...</div></div>
+  <button id="copy" type="button">Copy invite link</button>
+</header>
+<div id="log" aria-live="polite"></div>
+<form id="form">
+  <input id="text" placeholder="Type a message" autocomplete="off" maxlength="2000">
+  <button id="send" disabled>Send</button>
+</form>
+
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+
+// Secret room code lives in the link after "#"
+let room = location.hash.slice(1);
+if (!/^[a-z0-9]{16,}$/.test(room)) {
+  room = Array.from(crypto.getRandomValues(new Uint8Array(12)),
+    b => b.toString(16).padStart(2, '0')).join('');
+  try { history.replaceState(null, '', '#' + room); } catch (e) {}
+}
+const hostId = 'ourchat-' + room;
+const name = (prompt('Your name?') || 'Friend').slice(0, 20);
+let peer, conn, timer;
+
+function status(t) { $('status').textContent = t; }
+
+function show(who, text, mine) {
+  const d = document.createElement('div');
+  d.className = 'msg ' + (mine ? 'me' : 'them');
+  const s = document.createElement('small');
+  s.textContent = who;
+  d.append(s, document.createTextNode(text));
+  $('log').append(d);
+  $('log').scrollTop = $('log').scrollHeight;
+}
+
+let pending = false;
+
+function restart() {
+  if (pending) return;               // only one retry at a time
+  pending = true;
+  clearTimeout(timer);
+  $('send').disabled = true;
+  timer = setTimeout(() => {
+    const old = peer;
+    peer = null; conn = null;        // ignore late events from the old connection
+    if (old) old.destroy();
+    pending = false;
+    start();
+  }, 3000);
+}
+
+function wire(c, isHost) {
+  conn = c;
+  c.on('open', () => {
+    if (c !== conn) return;
+    status('Connected ✅');
+    $('send').disabled = false;
+  });
+  c.on('data', m => {
+    if (c === conn && m && typeof m.text === 'string') show(String(m.name), m.text, false);
+  });
+  c.on('close', () => {
+    if (c !== conn) return;
+    $('send').disabled = true;
+    if (isHost) { conn = null; status('Friend left. Waiting...'); }
+    else { status('Friend left. Reconnecting...'); restart(); }
+  });
+}
+
+// First person becomes host, second person joins the host
+function start() {
+  status('Connecting...');
+  const p = peer = new Peer(hostId);
+  p.on('open', () => status('Waiting for your friend...'));
+  p.on('connection', c => {
+    if (p !== peer) return;
+    const old = conn;
+    wire(c, true);                   // newest connection wins (friend refreshed)
+    if (old) old.close();
+  });
+  p.on('error', e => {
+    if (p !== peer) return;
+    if (e.type === 'unavailable-id') { p.destroy(); join(); }
+    else if (!conn || !conn.open) { status('Problem: ' + e.type + '. Retrying...'); restart(); }
+  });
+}
+
+function join() {
+  const p = peer = new Peer();
+  p.on('open', () => {
+    if (p !== peer || conn) return;
+    wire(p.connect(hostId, { reliable: true }), false);
+    timer = setTimeout(() => { if (p === peer && (!conn || !conn.open)) restart(); }, 10000);
+  });
+  p.on('error', () => {
+    if (p === peer && (!conn || !conn.open)) { status('Retrying...'); restart(); }
+  });
+}
+
+$('form').onsubmit = e => {
+  e.preventDefault();
+  const text = $('text').value.trim();
+  if (!text || !conn || !conn.open) return;
+  conn.send({ name, text });
+  show(name, text, true);
+  $('text').value = '';
+};
+
+$('copy').onclick = async () => {
+  try { await navigator.clipboard.writeText(location.href); status('Link copied, send it to your friend'); }
+  catch { prompt('Copy this link:', location.href); }
+};
+
+window.addEventListener('hashchange', () => location.reload());
+if (/^https?:$/.test(location.protocol)) start();
+else {
+  status('Preview only. Open your GitHub Pages link to chat.');
+  $('copy').disabled = true;
+}
+</script>
+</body>
+</html>
