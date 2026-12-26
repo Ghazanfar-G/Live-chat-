@@ -18,6 +18,14 @@
   input { flex:1; min-width:0; padding:12px; border-radius:10px; border:0; font-size:16px; }
   button { padding:10px 14px; border:0; border-radius:10px; background:#2563eb; color:#fff; font-size:14px; }
   button:disabled { opacity:.4; }
+  #stickers { display:grid; grid-template-columns:repeat(3,1fr); max-height:45dvh; overflow-y:auto; flex-shrink:0; gap:6px; padding:8px 10px; background:#1f2937; }
+  #stickers[hidden] { display:none; }
+  #stickers button { background:#374151; padding:4px; }
+  #stickers img { width:100%; max-height:100px; }
+  #stickers .own { grid-column:1/-1; padding:12px; }
+  .msg.sticker { background:none; padding:0; }
+  .msg video { display:block; width:240px; max-width:100%; border-radius:8px; }
+  .msg img { display:block; width:140px; max-width:100%; }
 </style>
 </head>
 <body>
@@ -26,8 +34,13 @@
   <button id="copy" type="button">Copy invite link</button>
 </header>
 <div id="log" aria-live="polite"></div>
+<div id="stickers" hidden></div>
+<input id="video" type="file" accept="video/*" hidden>
+<input id="file" type="file" accept="image/png,image/webp,image/gif,image/jpeg" hidden>
 <form id="form">
-  <input id="text" placeholder="Type a message" autocomplete="off" maxlength="2000">
+  <button id="toggle" type="button" aria-label="Stickers">💕</button>
+  <button id="vbtn" type="button" aria-label="Send video">🎬</button>
+  <input id="text" placeholder="Type a message" autocomplete="off">
   <button id="send" disabled>Send</button>
 </form>
 
@@ -48,12 +61,19 @@ let peer, conn, timer;
 
 function status(t) { $('status').textContent = t; }
 
-function show(who, text, mine) {
+function show(who, text, mine, sticker) {
   const d = document.createElement('div');
-  d.className = 'msg ' + (mine ? 'me' : 'them');
+  d.className = 'msg ' + (mine ? 'me' : 'them') + (sticker ? ' sticker' : '');
   const s = document.createElement('small');
   s.textContent = who;
-  d.append(s, document.createTextNode(text));
+  let body;
+  if (sticker) {
+    body = document.createElement('img');
+    body.alt = 'sticker';
+    body.onload = () => { $('log').scrollTop = $('log').scrollHeight; };
+    body.src = text;
+  } else body = document.createTextNode(text);
+  d.append(s, body);
   $('log').append(d);
   $('log').scrollTop = $('log').scrollHeight;
 }
@@ -82,7 +102,12 @@ function wire(c, isHost) {
     $('send').disabled = false;
   });
   c.on('data', m => {
-    if (c === conn && m && typeof m.text === 'string') show(String(m.name), m.text, false);
+    if (c !== conn || !m) return;
+    if (m.video && String(m.type).startsWith('video/')) showVideo(String(m.name), new Blob([m.video], { type: m.type }), false);
+    else if (typeof m.text === 'string') show(String(m.name), m.text, false);
+    else if (typeof m.image === 'string' &&
+      (STICKERS.includes(m.image) || /^data:image\/(png|webp|gif|jpeg);base64,/.test(m.image)))
+      show(String(m.name), m.image, false, true);
   });
   c.on('close', () => {
     if (c !== conn) return;
@@ -134,6 +159,115 @@ $('form').onsubmit = e => {
 $('copy').onclick = async () => {
   try { await navigator.clipboard.writeText(location.href); status('Link copied, send it to your friend'); }
   catch { prompt('Copy this link:', location.href); }
+};
+
+// Original animated stickers drawn with SVG
+const HEART = 'M60 104C20 78 8 58 8 38C8 22 20 12 34 12C46 12 55 20 60 29C65 20 74 12 86 12C100 12 112 22 112 38C112 58 100 78 60 104Z';
+const heart = (color, move) => `<g ${move || ''}><path d="${HEART}" fill="${color}"/></g>`;
+const eyes = '<path d="M36 46q7-9 14 0M70 46q7-9 14 0" stroke="#3b0a1a" stroke-width="4" fill="none" stroke-linecap="round"/>';
+const blush = '<ellipse cx="32" cy="60" rx="8" ry="5" fill="#fda4af"/><ellipse cx="88" cy="60" rx="8" ry="5" fill="#fda4af"/>';
+const smile = '<path d="M50 60q10 12 20 0" stroke="#3b0a1a" stroke-width="4" fill="none" stroke-linecap="round"/>';
+const words = t => `<text x="60" y="128" text-anchor="middle" font-family="sans-serif" font-size="17" font-weight="bold" fill="#fb7185">${t}</text>`;
+const sticker = body => 'data:image/svg+xml,' + encodeURIComponent(
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 136" width="240" height="272"><style>
+  .a{transform-origin:60px 60px;animation:beat 1s ease-in-out infinite}
+  .f{animation:float 2s ease-in-out infinite}
+  @keyframes beat{50%{transform:scale(1.08)}}
+  @keyframes float{50%{transform:translateY(-8px)}}
+  </style>${body}</svg>`);
+const small = (x, y, s) => `<g transform="translate(${x} ${y}) scale(${s})"><g class="f"><path d="${HEART}" fill="#fb7185"/></g></g>`;
+
+const STICKERS = [
+  sticker(`<g class="a">${heart('#e11d48')}${eyes}${blush}${smile}</g>${words('Love you')}`),
+  sticker(`<g class="a">${heart('#f43f5e')}${eyes}${blush}<circle cx="60" cy="65" r="6" fill="#3b0a1a"/></g>${small(88,0,.25)}${words('Muah!')}`),
+  sticker(`<g class="f">${heart('#6366f1')}${eyes}<path d="M50 68q10-10 20 0" stroke="#3b0a1a" stroke-width="4" fill="none"/><path d="M38 52q-7 10 0 14q7-4 0-14" fill="#bae6fd"/></g>${words('Miss you')}`),
+  sticker(`<g transform="translate(0 22) scale(.62)">${heart('#e11d48','class="a"')}</g><g transform="translate(46 34) scale(.62)">${heart('#f472b6','class="a"')}</g>${small(48,0,.22)}${words('You and me')}`),
+  sticker(`<g class="f"><rect x="14" y="30" width="92" height="66" rx="8" fill="#fff1f2"/><path d="M16 34L60 70L104 34" stroke="#fb7185" stroke-width="4" fill="none"/><g transform="translate(45 55) scale(.25)">${heart('#e11d48')}</g></g>${words('For you')}`),
+  sticker(`<path d="M60 62V112" stroke="#22c55e" stroke-width="6"/><path d="M60 94q-28-4-30-22q24 0 30 22" fill="#22c55e"/><g class="a"><circle cx="60" cy="42" r="30" fill="#e11d48"/><path d="M60 42c-10-12 14-18 14 0c0 22-36 18-30-6c8-28 46-16 40 12" stroke="#881337" stroke-width="4" fill="none"/></g>${words('A rose')}`)
+];
+
+// Kiss stickers: two cute characters, and a lipstick mark
+const buddy = (x, color) => `<circle cx="${x}" cy="66" r="32" fill="${color}"/>`;
+const shut = x => `<path d="M${x-6} 60q6 6 12 0" stroke="#3b0a1a" stroke-width="3.5" fill="none" stroke-linecap="round"/>`;
+const cheek = x => `<ellipse cx="${x}" cy="73" rx="6" ry="4" fill="#fb7185"/>`;
+const lips = '<path d="M20 52C35 30 50 30 60 42C70 30 85 30 100 52C80 46 70 56 60 52C50 56 40 46 20 52ZM22 58C40 62 50 58 60 62C70 58 80 62 98 58C85 90 35 90 22 58Z" fill="#e11d48"/>';
+STICKERS.unshift(
+  sticker(`<g class="f">${buddy(32,'#fde68a')}${buddy(88,'#fbcfe8')}${shut(36)}${shut(84)}${cheek(30)}${cheek(90)}<ellipse cx="57" cy="74" rx="5" ry="7" fill="#e11d48"/><ellipse cx="63" cy="74" rx="5" ry="7" fill="#be123c"/></g>${small(46,0,.24)}${words('Kiss')}`),
+  sticker(`<circle cx="76" cy="80" r="30" fill="#fbcfe8"/>${shut(72).replace(/60q/,'86q')}${shut(90).replace(/60q/,'86q')}<ellipse cx="90" cy="96" rx="6" ry="4" fill="#fb7185"/><path d="M76 99q6 5 12 0" stroke="#3b0a1a" stroke-width="3" fill="none"/><g class="f"><circle cx="40" cy="48" r="30" fill="#fde68a"/>${shut(34).replace(/60q/,'46q')}${shut(56).replace(/60q/,'50q')}<ellipse cx="60" cy="66" rx="5" ry="7" transform="rotate(-40 60 66)" fill="#e11d48"/></g>${small(84,4,.24)}${words('Forehead kiss')}`),
+  sticker(`<g class="a">${lips}</g>${small(8,4,.2)}${small(90,88,.18)}${words('Kisses')}`)
+);
+
+function sendSticker(src) {
+  if (!conn || !conn.open) { status('Wait for your friend to connect'); return; }
+  conn.send({ name, image: src });
+  show(name, src, true, true);
+  $('stickers').hidden = true;
+}
+STICKERS.forEach(src => {
+  const b = document.createElement('button');
+  b.type = 'button';
+  const img = document.createElement('img');
+  img.src = src;
+  img.alt = 'sticker';
+  b.append(img);
+  b.onclick = () => sendSticker(src);
+  $('stickers').append(b);
+});
+
+// Send your own sticker or picture from the gallery
+const mine = document.createElement('button');
+mine.type = 'button';
+mine.className = 'own';
+mine.textContent = '➕ My sticker';
+mine.onclick = () => $('file').click();
+$('stickers').append(mine);
+$('file').onchange = () => {
+  const f = $('file').files[0];
+  $('file').value = '';
+  if (!f) return;
+  if (!/^image\/(png|webp|gif|jpeg)$/.test(f.type)) {
+    status('Choose an image file');
+    return;
+  }
+  const r = new FileReader();
+  r.onload = () => sendSticker(r.result);
+  r.readAsDataURL(f);
+};
+$('toggle').onclick = () => { $('stickers').hidden = !$('stickers').hidden; };
+
+// Videos go directly to your friend's phone
+
+function showVideo(who, blob, isMine) {
+  const d = document.createElement('div');
+  d.className = 'msg ' + (isMine ? 'me' : 'them');
+  const s = document.createElement('small');
+  s.textContent = who;
+  const v = document.createElement('video');
+  v.controls = true;
+  v.playsInline = true;
+  v.src = URL.createObjectURL(blob);
+  v.onloadedmetadata = () => { $('log').scrollTop = $('log').scrollHeight; };
+  d.append(s, v);
+  $('log').append(d);
+  $('log').scrollTop = $('log').scrollHeight;
+}
+
+$('vbtn').onclick = () => {
+  if (!conn || !conn.open) { status('Wait for your friend to connect'); return; }
+  $('video').click();
+};
+$('video').onchange = async () => {
+  const f = $('video').files[0];
+  $('video').value = '';
+  if (!f) return;
+  if (!f.type.startsWith('video/')) { status('Choose a video file'); return; }
+  let data;
+  try { data = await f.arrayBuffer(); }
+  catch (e) { status('Phone could not load this video (too big)'); return; }
+  if (!conn || !conn.open) { status('Friend disconnected, video not sent'); return; }
+  conn.send({ name, video: data, type: f.type });
+  showVideo(name, f, true);
+  status('Video is sending. Keep both pages open.');
 };
 
 window.addEventListener('hashchange', () => location.reload());
